@@ -179,6 +179,27 @@ pub fn no_barycentrics() -> bool {
     })
 }
 
+// --- Iskra: soft ray tracing (patch ①, ported onto the mesh-emulation baseline) -------------
+
+static SOFT_RT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the console's own software BVH traversal is kept instead of being replaced by the
+/// host's ray tracing. `false` (`LARP_SOFT_RT=0`) lets the substituted `image_bvh*_intersect_ray`
+/// sites through, which needs a host with hardware ray tracing.
+pub fn set_soft_rt(on: bool) {
+    SOFT_RT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_soft_rt`]. On by default: the host's ray tracing is what a card without DXR cannot
+/// offer, and the console's traversal is already portable (fixed-order float slab tests).
+pub fn soft_rt() -> bool {
+    if !SOFT_RT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| !std::env::var_os("LARP_SOFT_RT").is_some_and(|v| v == "0" || v == "false"))
+}
+
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
 ///
