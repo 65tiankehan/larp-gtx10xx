@@ -402,9 +402,29 @@ fn tuned(name: &str, fallback: u32) -> u32 {
 }
 
 /// [`SINGLES`], or what `LARP_VIEW_SINGLES` names.
-fn singles() -> u32 {
-    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+fn singles() -> u32 {    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *V.get_or_init(|| tuned("LARP_VIEW_SINGLES", SINGLES))
+}
+
+/// `LARP_TWO_HEAPS=1`: a view heap is made beside the first one, for the title
+/// slots a single host heap cannot hold (1,245,184 asked, 1,000,000 taken).
+/// Off by default: the second heap is only worth its memory once the emitted
+/// code knows the boundary (`docs/patches-05-descriptor-two-heaps.md`).
+fn two_heaps() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let on = std::env::var("LARP_TWO_HEAPS")
+            .ok()
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
+            })
+            .unwrap_or(false);
+        if on {
+            tracing::info!("two heaps (LARP_TWO_HEAPS): on, a view heap gets a second shader-visible one");
+        }
+        on
+    })
 }
 
 /// [`STAGED`], or what `LARP_VIEW_STAGED` names.
@@ -551,6 +571,52 @@ impl HostHeap {
         tracing::debug!(count, sampler, "host descriptor heap: made");
         // SAFETY: a live shader-visible heap.
         let gpu = unsafe { heap.GetGPUDescriptorHandleForHeapStart().ptr };
+        // `LARP_TWO_HEAPS=1`: a view heap gets a second shader-visible heap of
+        // the same size, ready for title slots a single host heap cannot hold
+        // (`docs/patches-05-descriptor-two-heaps.md`). It is created and
+        // registered here; nothing is addressed through it until the emitted
+        // code knows the boundary, so with the switch on and the slots where
+        // they are today the picture is unchanged.
+        let second = if !sampler && two_heaps() {
+            let (second_heap, second_cpu, second_gpu) = match make(size) {
+                Ok(second_heap) => {
+                    // SAFETY: live, shader-visible.
+                    let (second_cpu, second_gpu) = unsafe {
+                        (
+                            second_heap.GetCPUDescriptorHandleForHeapStart().ptr,
+                            second_heap.GetGPUDescriptorHandleForHeapStart().ptr,
+                        )
+                    };
+                    (second_heap, second_cpu, second_gpu)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, size, "two heaps (LARP_TWO_HEAPS): the second view heap was not made");
+                    return None;
+                }
+            };
+            GPU_RANGES.lock().unwrap_or_else(|e| e.into_inner()).push((
+                second_gpu,
+                u64::from(size) * u64::from(step),
+                u64::from(step),
+                sampler,
+            ));
+            tracing::info!(
+                first_slots = size,
+                second_slots = size,
+                "two heaps (LARP_TWO_HEAPS): a second view heap is made and registered"
+            );
+            Some(SecondHeap {
+                heap: second_heap,
+                cpu: second_cpu,
+                gpu: second_gpu,
+                // The boundary the emitted code will use. At `size` nothing is
+                // addressed through the second heap yet, which is what makes
+                // this step inert.
+                first: size,
+            })
+        } else {
+            None
+        };
         GPU_RANGES.lock().unwrap_or_else(|e| e.into_inner()).push((
             gpu,
             u64::from(size) * u64::from(step),
@@ -599,7 +665,7 @@ impl HostHeap {
         let stripes = Stripes::new(count as usize, mode);
         let h = HostHeap {
             heap,
-            second: None,
+            second,
             cpu,
             gpu,
             step,
