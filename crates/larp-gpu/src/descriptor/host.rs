@@ -66,6 +66,8 @@ fn null_kind_buf_uav(view: &View) -> u8 {
 /// cap of 1,000,000) reads its own memory instead of the null slot.
 /// See `docs/patches-05-descriptor-two-heaps.md`.
 pub(crate) struct SecondHeap {
+    /// Held so the heap outlives its descriptors; read never, released at drop.
+    #[allow(dead_code)]
     heap: ID3D12DescriptorHeap,
     /// The heap's first CPU handle.
     cpu: usize,
@@ -439,7 +441,25 @@ fn staged() -> u32 {
 /// (`larp_shader::emit::set_view_title_limit`); the single slots and
 /// the staged views follow it.
 pub(super) fn title_end(size: u32) -> u32 {
-    size.saturating_sub(2 + singles() + staged())
+    title_slots(size)
+}
+
+/// The title slots one host heap cannot hold, served by the second one when
+/// `LARP_TWO_HEAPS` is on: the second heap's own end, without its own copy of
+/// the layer's reservations (they live once, at the top of the whole range).
+///
+/// With one heap this is `title_end(size)` and nothing changes. With two, the
+/// title's slots run to `2 * size - 2 - singles - staged`, which covers the
+/// 1,245,184 the retail title asks for on a host whose one heap holds
+/// 1,000,000 (`docs/patches-05-descriptor-two-heaps.md`).
+pub(super) fn title_slots(size: u32) -> u32 {
+    let reserved = 2 + singles() + staged();
+    let first = size.saturating_sub(reserved);
+    if two_heaps() {
+        first.saturating_add(size).saturating_sub(reserved)
+    } else {
+        first
+    }
 }
 
 /// Diagnostics: the highest title slot a device call wrote (plus one; 0:
@@ -712,7 +732,10 @@ impl HostHeap {
         // used-resource entry names) read a wild address. Every slot starts
         // null instead.
         let started = std::time::Instant::now();
-        if let Err(e) = h.fill_null(kind, size) {
+        // With a second heap the title's slots run past this one's last slot, and
+            // they read null there too (`title_end`), so the null fill covers both.
+            let nulls = title_end(size).saturating_add(1);
+            if let Err(e) = h.fill_null(kind, nulls) {
             tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
         }
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
@@ -757,7 +780,14 @@ impl HostHeap {
             }
             let mut done = 0;
             while done < total {
-                let n = BLOCK.min(total - done);
+                // One copy runs through one heap's memory only: past the first
+                // heap's last slot the descriptors continue in the second heap,
+                // which is not next to them in memory.
+                let segment_end = match &self.second {
+                    Some(second) if done < second.first => second.first.min(total),
+                    _ => total,
+                };
+                let n = BLOCK.min(segment_end - done);
                 host.device.CopyDescriptorsSimple(n, self.cpu(done), start, kind);
                 done += n;
             }
@@ -5584,3 +5614,4 @@ mod tests {
         }
     }
 }
+
