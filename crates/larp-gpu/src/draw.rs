@@ -3663,7 +3663,7 @@ impl State {
                     // The title's slots past the first heap's last one live in
                     // the second heap (`LARP_TWO_HEAPS`); a pass that binds the
                     // first must bind it too or those reads are invalid.
-                    if let Some(second) = host_heap.second_heap() {
+                    if let Some(second) = second_heap_bound(host_heap) {
                         list.keep(second);
                         if n < heaps.len() {
                             heaps[n] = Some(second.clone());
@@ -5836,7 +5836,7 @@ impl State {
                     // The second heap follows the first when `LARP_TWO_HEAPS`
                     // made one: the title's slots continue there.
                     let mut list = vec![Some(h.heap.clone())];
-                    if let Some(second) = h.second_heap() {
+                    if let Some(second) = second_heap_bound(h) {
                         list.push(Some(second.clone()));
                     }
                     list
@@ -9776,3 +9776,15 @@ mod hud_scissors_reuse_tests {
     }
 }
 
+/// The second view heap to bind beside `h`, when passes bind it.
+///
+/// `LARP_TWO_HEAPS_QUIET=1` keeps the heap built and registered but leaves it
+/// out of every `SetDescriptorHeaps`: it tells a title that trips over the
+/// binding from one that trips over the heap existing at all.
+fn second_heap_bound(h: &crate::descriptor::host::HostHeap) -> Option<&ID3D12DescriptorHeap> {
+    let quiet = matches!(
+        std::env::var("LARP_TWO_HEAPS_QUIET").ok().as_deref(),
+        Some("1") | Some("on") | Some("true")
+    );
+    if quiet { None } else { h.second_heap() }
+}
