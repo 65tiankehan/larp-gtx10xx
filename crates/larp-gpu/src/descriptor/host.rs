@@ -454,11 +454,12 @@ pub(super) fn title_end(size: u32) -> u32 {
 /// 1,000,000 (`docs/patches-05-descriptor-two-heaps.md`).
 pub(super) fn title_slots(size: u32) -> u32 {
     let reserved = 2 + singles() + staged();
-    let first = size.saturating_sub(reserved);
     if two_heaps() {
-        first.saturating_add(size).saturating_sub(reserved)
+        // Both heaps are the title's: 2 * size slots, less the layer's one
+        // set of reservations at the top.
+        size.saturating_mul(2).saturating_sub(reserved)
     } else {
-        first
+        size.saturating_sub(reserved)
     }
 }
 
