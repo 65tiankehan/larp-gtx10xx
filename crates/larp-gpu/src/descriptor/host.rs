@@ -60,8 +60,24 @@ fn null_kind_buf_uav(view: &View) -> u8 {
     }
 }
 
+/// The second shader-visible heap of a view heap (`LARP_TWO_HEAPS`): the title
+/// slots from `first` on are served by `heap` at `index - first`, so a title
+/// asking for more views than one host heap holds (1,245,184 against a host
+/// cap of 1,000,000) reads its own memory instead of the null slot.
+/// See `docs/patches-05-descriptor-two-heaps.md`.
+pub(crate) struct SecondHeap {
+    heap: ID3D12DescriptorHeap,
+    /// The heap's first CPU handle.
+    cpu: usize,
+    /// The heap's first shader-visible handle.
+    gpu: u64,
+    /// The first slot this heap serves; slots below it are the first heap's.
+    first: u32,
+}
+
 pub(crate) struct HostHeap {
     pub(crate) heap: ID3D12DescriptorHeap,
+    second: Option<SecondHeap>,
     cpu: usize,
     /// The heap's first shader-visible handle (`GetGPUDescriptorHandleForHeapStart`).
     gpu: u64,
@@ -583,6 +599,7 @@ impl HostHeap {
         let stripes = Stripes::new(count as usize, mode);
         let h = HostHeap {
             heap,
+            second: None,
             cpu,
             gpu,
             step,
@@ -1671,12 +1688,26 @@ impl HostHeap {
 
     /// The shader-visible handle of slot `index`.
     pub(crate) fn gpu_handle(&self, index: u32) -> D3D12_GPU_DESCRIPTOR_HANDLE {
+        if let Some(second) = &self.second {
+            if index >= second.first {
+                return D3D12_GPU_DESCRIPTOR_HANDLE {
+                    ptr: second.gpu + u64::from(index - second.first) * u64::from(self.step),
+                };
+            }
+        }
         D3D12_GPU_DESCRIPTOR_HANDLE {
             ptr: self.gpu + u64::from(index) * u64::from(self.step),
         }
     }
 
     pub(crate) fn cpu(&self, index: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        if let Some(second) = &self.second {
+            if index >= second.first {
+                return D3D12_CPU_DESCRIPTOR_HANDLE {
+                    ptr: second.cpu + (index - second.first) as usize * self.step as usize,
+                };
+            }
+        }
         D3D12_CPU_DESCRIPTOR_HANDLE {
             ptr: self.cpu + index as usize * self.step as usize,
         }
