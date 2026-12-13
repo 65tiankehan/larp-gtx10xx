@@ -9831,6 +9831,7 @@ pub(crate) mod desctraffic {
             SAMES.fetch_add(1, Ordering::Relaxed);
         }
         BINDS.fetch_add(1, Ordering::Relaxed);
+        crate::descriptor::paging::touch_handle(handle, 1);
         if let Ok(mut set) = bases().lock()
             && set.len() < 1_000_000
         {
@@ -9866,8 +9867,10 @@ pub(crate) mod desctraffic {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     report();
+                    crate::descriptor::paging::report();
                 }
             });
         });
     }
 }
+

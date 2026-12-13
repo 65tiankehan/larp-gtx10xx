@@ -12,6 +12,7 @@ use crate::resource::{Memory, PAGEABLE_IIDS};
 
 mod entries;
 pub(crate) mod host;
+pub(crate) mod paging;
 #[cfg(test)]
 mod read_tests;
 pub(crate) mod stage;
@@ -2102,3 +2103,4 @@ mod tests {
         assert_eq!(&norm_uav[12..], &[0; 4]);
     }
 }
+

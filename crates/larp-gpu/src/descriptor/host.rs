@@ -364,6 +364,7 @@ pub(crate) fn probe_view_limit() {
              shader on"
         );
         larp_shader::emit::set_view_heap_limit(views - 1);
+        crate::descriptor::paging::size_to(views);
         let end = title_end(views);
         let (n_singles, n_staged) = (singles(), staged());
         tracing::debug!(
@@ -5625,6 +5626,7 @@ mod tests {
         }
     }
 }
+
 
 
 
