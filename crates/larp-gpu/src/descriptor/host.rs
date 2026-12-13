@@ -315,11 +315,30 @@ pub(crate) fn probe_view_limit() {
             made.is_ok()
         };
         let missing_wide_variants = crate::shader_replace::missing_wide_variants();
-        let views = if missing_wide_variants == 0 && fits(UNCAPPED_VIEWS) {
-            UNCAPPED_VIEWS
-        } else {
-            PORTABLE_VIEWS
-        };
+        // A ladder, not two steps: the retail title asks for 1,245,184 view
+        // slots, more than [`PORTABLE_VIEWS`], and a host that refuses
+        // [`UNCAPPED_VIEWS`] often takes a size between the two. Trying them
+        // in order costs one throwaway heap per refusal and can turn 638,402
+        // slots that read the null slot (white and black surfaces) into
+        // textures again.
+        const LADDER: [u32; 4] = [1_500_000, 1_300_000, 1_150_000, 1_050_000];
+        let mut views = PORTABLE_VIEWS;
+        let mut fitted = PORTABLE_VIEWS;
+        if missing_wide_variants == 0 {
+            if fits(UNCAPPED_VIEWS) {
+                views = UNCAPPED_VIEWS;
+                fitted = UNCAPPED_VIEWS;
+            } else {
+                for cand in LADDER {
+                    if fits(cand) {
+                        views = cand;
+                        fitted = cand;
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = fitted;
         tracing::info!(
             views,
             missing_wide_variants,
@@ -328,10 +347,13 @@ pub(crate) fn probe_view_limit() {
         );
         larp_shader::emit::set_view_heap_limit(views - 1);
         let end = title_end(views);
+        let (n_singles, n_staged) = (singles(), staged());
         tracing::debug!(
             title_slots = end,
-            "descriptor tables as lists of view slots: the title's slots end at {end}, a null slot; {SINGLES} single \
-             slots and {STAGED} staged views follow"
+            n_singles,
+            n_staged,
+            "descriptor tables as lists of view slots: the title's slots end at {end}, a null slot; {n_singles} single \
+             slots and {n_staged} staged views follow"
         );
         larp_shader::emit::set_view_title_limit(end);
     });
@@ -348,13 +370,40 @@ const SINGLES: u32 = 1 << 17;
 /// (`super::stage`), past the single slots.
 const STAGED: u32 = 1 << 18;
 
+/// A heuristic reservation, overridable: the title of the retail game wants
+/// 1,245,184 view slots and a host on resource binding tier 2 caps a
+/// shader-visible heap at 1,000,000 (`D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2`),
+/// so every slot the layer keeps for itself is a title slot that reads the
+/// null slot instead of its texture (`descriptor capacity is insufficient`).
+/// `LARP_VIEW_STAGED` and `LARP_VIEW_SINGLES` take the numbers the layer
+/// needs on a host where the title asks for more than [`PORTABLE_VIEWS`].
+fn tuned(name: &str, fallback: u32) -> u32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n >= 1024)
+        .unwrap_or(fallback)
+}
+
+/// [`SINGLES`], or what `LARP_VIEW_SINGLES` names.
+fn singles() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tuned("LARP_VIEW_SINGLES", SINGLES))
+}
+
+/// [`STAGED`], or what `LARP_VIEW_STAGED` names.
+fn staged() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tuned("LARP_VIEW_STAGED", STAGED))
+}
+
 /// Where the title's slots end in a host view heap of
 /// `size` slots whose last one is null. The slot there is null too, what
 /// an index a shader computes into the heap past the title's reads
 /// (`larp_shader::emit::set_view_title_limit`); the single slots and
 /// the staged views follow it.
 pub(super) fn title_end(size: u32) -> u32 {
-    size.saturating_sub(2 + SINGLES + STAGED)
+    size.saturating_sub(2 + singles() + staged())
 }
 
 /// Diagnostics: the highest title slot a device call wrote (plus one; 0:
@@ -398,7 +447,7 @@ impl HostHeap {
         };
         // A view heap: a null slot, the single slots and the staged views
         // past the title's.
-        let extra = if sampler { 0 } else { 1 + SINGLES + STAGED };
+        let extra = if sampler { 0 } else { 1 + singles() + staged() };
         // A view heap ends at the null slot shaders clamp view indices to
         // (`probe_view_limit`), whatever the title's own count: the title's
         // slots, then the lists' ones, then null up to and with that slot.
@@ -522,9 +571,9 @@ impl HostHeap {
             (0, count)
         } else {
             let end = if null == 0 { count } else { title_end(size) };
-            (SINGLES, end + 1)
+            (singles(), end + 1)
         };
-        let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
+        let slots_end = if sampler { count } else { dynamic_base + singles() + staged() };
         // The dynamic slots that are never handed out.
         let fixed = if cfg!(feature = "diagnostics") && larp_shader::emit::loop_report() { 2 } else { 1 };
         let mode = std::env::var("LARP_DESCRIPTOR_STRIPES")
@@ -586,9 +635,9 @@ impl HostHeap {
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
         if !sampler {
             let shifts = h.shifts.as_ref().map(|s| s.2.clone());
-            super::stage::use_region(&h.heap, h.cpu, h.step, dynamic_base + SINGLES, STAGED, shifts);
+            super::stage::use_region(&h.heap, h.cpu, h.step, dynamic_base + singles(), staged(), shifts);
             #[cfg(feature = "diagnostics")]
-            crate::shows::heap(h.cpu, h.step, [dynamic_base, dynamic_base + SINGLES, slots_end]);
+            crate::shows::heap(h.cpu, h.step, [dynamic_base, dynamic_base + singles(), slots_end]);
             #[cfg(feature = "diagnostics")]
             crate::loopreport::show(&h, dynamic_base);
         }
