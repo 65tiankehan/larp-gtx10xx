@@ -1,3 +1,4 @@
+
 //! Draws on the host GPU (decision 0007, step 3). A list keeps the state
 //! the title sets for its draws (pipeline, descriptor heaps, root
 //! arguments, vertex and index buffers, targets); each draw then brings the
@@ -2302,8 +2303,14 @@ impl Sent {
                 (Arg::Cbv, true) => l.SetComputeRootConstantBufferView(param, value),
                 (Arg::Uav, false) => l.SetGraphicsRootUnorderedAccessView(param, value),
                 (Arg::Uav, true) => l.SetComputeRootUnorderedAccessView(param, value),
-                (Arg::Table, false) => l.SetGraphicsRootDescriptorTable(param, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value }),
-                (Arg::Table, true) => l.SetComputeRootDescriptorTable(param, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value }),
+                (Arg::Table, false) => {
+                    desctraffic::bind(value, false);
+                    l.SetGraphicsRootDescriptorTable(param, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value })
+                }
+                (Arg::Table, true) => {
+                    desctraffic::bind(value, false);
+                    l.SetComputeRootDescriptorTable(param, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value })
+                }
                 (Arg::Constants, _) => unreachable!("constants use Sent::constants"),
             }
         }
@@ -9787,4 +9794,80 @@ fn second_heap_bound(h: &crate::descriptor::host::HostHeap) -> Option<&ID3D12Des
         Some("1") | Some("on") | Some("true")
     );
     if quiet { None } else { h.second_heap() }
+}
+
+
+/// `LARP_DESC_STATS=1`: descriptor table traffic, printed every five seconds.
+///
+/// The numbers that decide whether the paging patch
+/// (`docs/patches-07-descriptor-paging.md`) can work: how many table binds a
+/// second, how many of them repeat the previous handle, and how many distinct
+/// base handles are asked for at all — the working set the pager would have to
+/// keep resident.
+pub(crate) mod desctraffic {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock};
+
+    static BINDS: AtomicU64 = AtomicU64::new(0);
+    static SAMES: AtomicU64 = AtomicU64::new(0);
+    static BASES: OnceLock<Mutex<std::collections::HashSet<u64>>> = OnceLock::new();
+
+    /// Whether the statistics are wanted (`LARP_DESC_STATS` set at all).
+    pub(crate) fn on() -> bool {
+        static V: OnceLock<bool> = OnceLock::new();
+        *V.get_or_init(|| std::env::var_os("LARP_DESC_STATS").is_some())
+    }
+
+    fn bases() -> &'static Mutex<std::collections::HashSet<u64>> {
+        BASES.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+    }
+
+    /// One table bind: its handle, and whether it repeated the last one.
+    pub(crate) fn bind(handle: u64, same: bool) {
+        if !on() {
+            return;
+        }
+        if same {
+            SAMES.fetch_add(1, Ordering::Relaxed);
+        }
+        BINDS.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut set) = bases().lock()
+            && set.len() < 1_000_000
+        {
+            set.insert(handle);
+        }
+    }
+
+    /// Prints the counts of the last interval and starts the next.
+    pub(crate) fn report() {
+        if !on() {
+            return;
+        }
+        let binds = BINDS.swap(0, Ordering::Relaxed);
+        let same = SAMES.swap(0, Ordering::Relaxed);
+        let distinct = bases().lock().map(|mut s| (s.len(), s.clear())).map(|x| x.0).unwrap_or(0);
+        tracing::info!(
+            binds,
+            same,
+            distinct,
+            "descriptor tables (LARP_DESC_STATS): binds in the last interval, those repeating the last handle, \
+             and distinct handles asked for"
+        );
+    }
+
+    /// Starts the five-second reporter, once.
+    pub(crate) fn start() {
+        if !on() {
+            return;
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            std::thread::spawn(|| {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    report();
+                }
+            });
+        });
+    }
 }

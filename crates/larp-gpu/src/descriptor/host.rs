@@ -484,6 +484,7 @@ const SAMPLERS: u32 = 2048;
 
 impl HostHeap {
     pub(crate) fn new(sampler: bool, count: u32) -> Option<Self> {
+        crate::draw::desctraffic::start();
         let host = host()?;
         let kind = if sampler {
             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
@@ -5624,5 +5625,7 @@ mod tests {
         }
     }
 }
+
+
 
 
