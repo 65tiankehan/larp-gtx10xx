@@ -444,6 +444,15 @@ pub(super) fn title_end(size: u32) -> u32 {
     title_slots(size)
 }
 
+impl HostHeap {
+    /// The second shader-visible heap, when `LARP_TWO_HEAPS` gave this view
+    /// heap one: the title's slots past the first heap's last one live there,
+    /// so a pass that binds the title's heaps binds this one too.
+    pub(crate) fn second_heap(&self) -> Option<&ID3D12DescriptorHeap> {
+        self.second.as_ref().map(|s| &s.heap)
+    }
+}
+
 /// The title slots one host heap cannot hold, served by the second one when
 /// `LARP_TWO_HEAPS` is on: the second heap's own end, without its own copy of
 /// the layer's reservations (they live once, at the top of the whole range).
@@ -5615,4 +5624,5 @@ mod tests {
         }
     }
 }
+
 

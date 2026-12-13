@@ -3649,7 +3649,7 @@ impl State {
         // Heaps first: a root signature with directly indexed heaps must be
         // set after them.
         if self.host_heaps != self.heaps {
-            let mut heaps: [Option<ID3D12DescriptorHeap>; 2] = [None, None];
+            let mut heaps: [Option<ID3D12DescriptorHeap>; 4] = [None, None, None, None];
             let mut n = 0usize;
             for &h in &self.heaps {
                 if h != 0
@@ -3659,6 +3659,16 @@ impl State {
                     if n < heaps.len() {
                         heaps[n] = Some(host_heap.heap.clone());
                         n += 1;
+                    }
+                    // The title's slots past the first heap's last one live in
+                    // the second heap (`LARP_TWO_HEAPS`); a pass that binds the
+                    // first must bind it too or those reads are invalid.
+                    if let Some(second) = host_heap.second_heap() {
+                        list.keep(second);
+                        if n < heaps.len() {
+                            heaps[n] = Some(second.clone());
+                            n += 1;
+                        }
                     }
                 }
             }
@@ -5822,7 +5832,15 @@ impl State {
                 .iter()
                 .filter(|&&h| h != 0)
                 .filter_map(|&h| crate::descriptor::heap(h as This).host())
-                .map(|h| Some(h.heap.clone()))
+                .flat_map(|h| {
+                    // The second heap follows the first when `LARP_TWO_HEAPS`
+                    // made one: the title's slots continue there.
+                    let mut list = vec![Some(h.heap.clone())];
+                    if let Some(second) = h.second_heap() {
+                        list.push(Some(second.clone()));
+                    }
+                    list
+                })
                 .collect();
             heaps.iter().flatten().for_each(|h| list.keep(h));
             // SAFETY: an open list and shader-visible heaps.
@@ -9757,3 +9775,4 @@ mod hud_scissors_reuse_tests {
         assert_eq!(output.capacity(), capacity);
     }
 }
+
