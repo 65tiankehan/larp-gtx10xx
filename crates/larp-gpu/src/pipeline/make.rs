@@ -1729,6 +1729,19 @@ fn progress() {
                     if preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref()) {
                         preload_done(made);
                     }
+                    // Saved here as well as at exit: a title that leaves through its own
+                    // fatal error never reaches the shutdown save, and the next run then has
+                    // to describe and make every listed pipeline again (the whole 83k pass).
+                    if let Some(result) = super::manifest::flush() {
+                        match result {
+                            Ok(entries) => {
+                                tracing::info!(entries, "pipeline warm manifest: saved after the warm pass")
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "pipeline warm manifest: not saved after the warm pass")
+                            }
+                        }
+                    }
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);
