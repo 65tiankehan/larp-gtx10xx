@@ -1,5 +1,41 @@
 # LarpCity (`larp`)
 
+> ## Community fork: `larp-gtx10xx` — legacy GPUs, GTX 10xx first
+>
+> This tree is a community-maintained fork of the mesh-shader-emulation baseline by
+> **cgz12345** ([`cgz12345/larp-nomesh-patch`](https://github.com/cgz12345/larp-nomesh-patch),
+> now continued as [`cgz12345/vodka-legacy`](https://github.com/cgz12345/vodka-legacy)).
+> It targets GPUs without hardware mesh shaders / DXR 1.1 (Pascal, Volta, RDNA 1 and
+> older). It is source only: no binaries, no game files, no assets.
+>
+> **What this fork adds on top of the baseline**
+> - **Soft ray tracing** (`soft_rt`, on by default, `LARP_SOFT_RT=0` to turn off):
+>   the console's own BVH traversal runs on GPUs that lack DXR 1.1.
+> - **Warm manifest saved right after the warm pass**, so hot starts hit it (about
+>   half a minute instead of ~30 minutes here), plus visible logs where failures used
+>   to be silent.
+> - **Tunable descriptor reservations** (`LARP_VIEW_SINGLES`, `LARP_VIEW_STAGED`) and
+>   measurement tools (`LARP_DESC_STATS`, `LARP_LOG`).
+> - Experimental commits kept for the record, not for daily use: a second
+>   shader-visible descriptor heap (5a–5e; crashed — do not enable) and a dry-run
+>   descriptor paging ledger (7; accounting only).
+>
+> **Measured on** an NVIDIA GTX 1060 6 GB / 16 GB RAM: 1280x720, `--console series-s`,
+> `--card-budget 4600 --stream-budget 2800` (see `Play-GTX1060.cmd`): 0 pipeline
+> refusals in the tested scene, 14–24 fps, geometry complete. Details, the full list
+> of harmful switches and known failures: [`docs/fork.md`](docs/fork.md) (Chinese).
+>
+> **Known open problems** — descriptor-slot capacity (the title asks for 1,245,184
+> shader-visible slots, one heap reports a 1,000,000 cap), cinematic/director camera
+> HLE, occasional white specks in the sky, dark night scenes. Test results on other
+> legacy cards are welcome.
+>
+> **Contributing** — issues and pull requests are welcome; see
+> [`docs/fork.md`](docs/fork.md) and [`NOTICE.md`](NOTICE.md). Keep patches small,
+> say which hardware you tested and whether a patch invalidates the pipeline cache.
+> Do not upload game files, assets or personal logs. GPL-3.0-or-later; upstream
+> credits below are kept.
+
 [![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/larpcity/larp?label=latest%20stable)](https://github.com/larpcity/larp/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
